@@ -1,3 +1,16 @@
+# T3 Code, with extra shortcuts
+
+An unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code) 0.1.16. Everything else works as in the original, whose README follows below.
+
+- **`⌥⌘P` project finder** ([ProjectFinder.tsx](./apps/web/src/fork/ProjectFinder.tsx))
+  - Type to search your projects, move with `↑` and `↓`, and press `Enter` to open one.
+  - It opens the project's latest thread, or a new thread if there is none.
+  - The sidebar switches to that project too.
+
+To change something here, read [FORK.md](./FORK.md).
+
+---
+
 <p align="center">
   <a href="https://t3.codes">
     <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
