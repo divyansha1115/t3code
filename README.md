@@ -6,6 +6,9 @@ An unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code) 0.1.16. Eve
   - Type to search your projects, move with `↑` and `↓`, and press `Enter` to open one.
   - It opens the project's latest thread, or a new thread if there is none.
   - The sidebar switches to that project too.
+- **`⌥⌘S` side chat** ([SideChatShortcut.ts](./apps/web/src/fork/SideChatShortcut.ts))
+  - Starts a new side chat on the thread you are in, as **+ → Side chat** in the right panel does.
+  - Where a side chat cannot start, such as a thread with no messages yet, a toast says why.
 
 To change something here, read [FORK.md](./FORK.md).
 
