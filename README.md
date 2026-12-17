@@ -9,6 +9,11 @@ An unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code) 0.1.16. Eve
 - **`⌥⌘S` side chat** ([SideChatShortcut.ts](./apps/web/src/fork/SideChatShortcut.ts))
   - Starts a new side chat on the thread you are in, as **+ → Side chat** in the right panel does.
   - Where a side chat cannot start, such as a thread with no messages yet, a toast says why.
+- **`⌃Tab` thread switcher** ([ThreadSwitcher.tsx](./apps/web/src/fork/ThreadSwitcher.tsx))
+  - Hold `⌃` and press `Tab` to list the threads you opened most recently, with the open one first.
+  - Each `Tab` moves down and `Shift+Tab` moves up. Let go of `⌃` to open the highlighted thread.
+  - `Esc` closes the list without switching, and clicking a row opens it.
+  - Settled threads are left out.
 
 To change something here, read [FORK.md](./FORK.md).
 
