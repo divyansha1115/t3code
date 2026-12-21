@@ -18,7 +18,8 @@ An unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code) 0.1.16. Eve
   - Every 10 minutes while the app is open, each thread with something new since its title was last made gets its title regenerated from the conversation so far, as **Regenerate title** in the thread menu does. A title that still fits is kept.
   - Something new is a finished turn, new output from a running turn, or a title that was never regenerated. A failed attempt waits for the next of these.
   - Threads an agent started and archived threads keep their titles, and so do threads you rename while the app is open. **Regenerate title** on a renamed thread turns auto-renaming back on.
-  - Threads started by a scheduled task get renamed too.
+  - A rename made in the few seconds while a title is being generated is not remembered, and the next regeneration replaces it.
+  - Threads started by a scheduled task you made get renamed too. Ones an agent scheduled keep their titles.
   - The style follows Settings → Thread title instructions.
 
 To change something here, read [FORK.md](./FORK.md).
