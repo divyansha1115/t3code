@@ -14,6 +14,12 @@ An unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code) 0.1.16. Eve
   - Each `Tab` moves down and `Shift+Tab` moves up. Let go of `⌃` to open the highlighted thread.
   - `Esc` closes the list without switching, and clicking a row opens it.
   - Settled threads are left out.
+- **Auto-renamed threads** ([AutoRetitle.ts](./apps/web/src/fork/AutoRetitle.ts))
+  - Every 10 minutes while the app is open, each thread with something new since its title was last made gets its title regenerated from the conversation so far, as **Regenerate title** in the thread menu does. A title that still fits is kept.
+  - Something new is a finished turn, new output from a running turn, or a title that was never regenerated. A failed attempt waits for the next of these.
+  - Threads an agent started and archived threads keep their titles, and so do threads you rename while the app is open. **Regenerate title** on a renamed thread turns auto-renaming back on.
+  - Threads started by a scheduled task get renamed too.
+  - The style follows Settings → Thread title instructions.
 
 To change something here, read [FORK.md](./FORK.md).
 
