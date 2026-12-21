@@ -13,11 +13,7 @@ const CHECK_INTERVAL_MS = 10 * 60 * 1000;
 const RENAMED_STORAGE_KEY = "fork:auto-retitle:renamed";
 const RenamedThreads = Schema.Array(Schema.String);
 
-/**
- * Every 10 minutes, regenerates the title of each thread with something new since its title was
- * last made, as the thread menu's Regenerate title does. Threads an agent started keep their
- * titles, and so do threads renamed by hand until Regenerate title runs on them.
- */
+/** Every 10 minutes, regenerates titles of threads with something new since their last title. */
 export function AutoRetitle() {
   const threads = useThreadShells();
   const regenerateTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
