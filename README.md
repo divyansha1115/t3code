@@ -25,7 +25,7 @@ An unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code) 0.1.16. Eve
   - A grouped thread that starts running moves to the **Working** section, under a heading with its group's name. The rest of the group stays in **Active**.
   - When it finishes, fails or needs you, it goes back to its place in the group.
   - Each heading collapses separately, and settling or snoozing from its menu affects only the threads under it.
-  - A group cannot be dragged to a new place while one of its threads is in **Working**. Other groups can still be dropped around it.
+  - Dragging the group's heading in **Active** moves the whole group, with its running threads.
   - Pinning either heading brings the whole group to **Pinned**, where it stays whole. With the Working section off, or in the boring sidebar, groups stay whole too.
 
 To change something here, read [FORK.md](./FORK.md).

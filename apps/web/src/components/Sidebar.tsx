@@ -41,6 +41,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   deriveThreadListShelves,
+  partitionThreadList,
   PROJECT_FOLDER_PREVIEW_COUNT,
   resolveOlderSettledScopes,
   searchThreadList,
@@ -236,7 +237,7 @@ import {
 import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { createSidebarListMotion } from "./Sidebar.motion";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
-import { partitionWithWorkingGroups, splitGroupPlaces } from "../fork/WorkingGroups";
+import { resolveWholeGroupDrop, splitWorkingGroups } from "../fork/WorkingGroups";
 import {
   pickSnoozePreset,
   resolveSnoozePresets,
@@ -550,8 +551,8 @@ function useSidebarThreads(input: {
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
-  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
-    partition;
+  const { pinnedThreads, snoozedThreads, settledThreads } = partition;
+  const { activeThreads, workingThreads } = splitWorkingGroups(partition);
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: resolveOlderSettledScopes({
@@ -630,6 +631,9 @@ function useSidebarThreads(input: {
   }
   return {
     ...partition,
+    activeThreads,
+    workingThreads,
+    wholeActiveThreads: partition.activeThreads,
     threads,
     searchableThreads: [
       ...pinnedThreads,
@@ -668,12 +672,17 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
-    threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
+    // Moving a group writes the order keys of its running threads, listed or not.
+    threadByKey: new Map(
+      [...orderedThreads, ...workingThreads.filter((thread) => thread.group)].map(
+        (thread) => [threadShellKey(thread), thread] as const,
+      ),
+    ),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
     snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
     sectionByThreadKey,
     pinnedKeys: pinnedThreads.map(threadShellKey),
-    activeKeys: activeThreads.map(threadShellKey),
+    activeKeys: partition.activeThreads.map(threadShellKey),
     pinnedKeysById: new Map(
       threads.map((thread) => [threadShellKey(thread), thread.pinOrderKey ?? null] as const),
     ),
@@ -681,7 +690,7 @@ function useSidebarThreads(input: {
       ...threads.map((thread) => [threadShellKey(thread), thread.activeOrderKey ?? null] as const),
       ...[
         ...activeSortKeys(
-          [...activeThreads, ...workingThreads],
+          partition.activeThreads,
           workingShelfEnabled ? inboxActiveOrder(partition.inboxReturnAt) : undefined,
           partition.visibleThreads,
         ),
@@ -703,7 +712,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const preciseNow = new Date().toISOString();
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
   // Availability gates dragging only; sorting stays consistent across clients.
-  const partition = partitionWithWorkingGroups({
+  const partition = partitionThreadList({
     threads,
     now: preciseNow,
     scopedProjectKeys,
@@ -788,6 +797,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     visibleThreads: partition.visibleThreads,
     snoozeNow: preciseNow,
     inboxReturnAt: inboxObservation.returnedAt,
+    isWorking: workingShelfEnabled ? inboxObservation.isWorking : () => false,
   };
 }
 
@@ -1380,6 +1390,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     activeKeys,
     pinnedKeysById,
     activeKeysById,
+    wholeActiveThreads,
   } = useSidebarThreads({
     projectScopeKey,
     scopedProjectKeys,
@@ -2438,11 +2449,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const dragActivationY = dragState?.activationY;
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
   const planDrop = (activeKey: string, overId: string) => {
-    const target = resolveSidebarDropTarget(sidebarListItems, activeKey, overId);
+    const target = resolveWholeGroupDrop(sidebarListItems, wholeActiveThreads, activeKey, overId);
     if (target === null) return null;
-    const dropKeysById = target.above?.length
-      ? activeKeysById
-      : splitGroupPlaces(activeKey, activeKeysById, activeThreads, workingThreads);
     const outline = groupOutlines.get(activeKey);
     if (outline) {
       const pinned = target.section === "pinned";
@@ -2450,11 +2458,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const current = pinned ? pinnedKeys : activeKeys;
       if (order.every((key, index) => key === current[index])) return null;
       // Unpinned members of a pinned group follow its pinned members and hold no place of their own.
-      const members = outline.members.filter((member) => !pinned || member.pinnedAt != null);
+      const members = pinned
+        ? outline.members.filter((member) => member.pinnedAt != null)
+        : wholeActiveThreads.filter((member) => member.group?.id === outline.group.id);
       const assignments = planSidebarGroupMove({
         members: members.map(threadShellKey),
         target,
-        keysById: pinned ? pinnedKeysById : dropKeysById,
+        keysById: pinned ? pinnedKeysById : activeKeysById,
         reorderableKeys,
       });
       const thread = members[0];
@@ -2492,7 +2502,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       pinnedKeysById,
       reorderableKeys,
       activeOrder: activeKeys,
-      activeKeysById: dropKeysById,
+      activeKeysById,
     });
     // A pin with no key goes to the top of Pinned, and the thread's group would go with it.
     if (
@@ -3894,8 +3904,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             contextDrag={isContextDrag}
                             draggable={
                               (item.section === "pinned" || item.section === "active") &&
-                              // A move would leave the running threads' order keys behind.
-                              !workingThreads.some((t) => t.group?.id === item.group) &&
                               optimisticDrop === null
                             }
                             timestampFormat={timestampFormat}
