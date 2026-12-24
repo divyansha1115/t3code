@@ -600,10 +600,11 @@ async function runCheck(
   const timeout = setTimeout(() => resolve(null), CHECK_TIMEOUT_MS);
   // Only reuses the connection that is already open. A failed login every few minutes could lock
   // the account, and without ProxyCommand=false ssh tries one when that connection is full.
+  // The first echo ends the shell's prompt line, so every marker starts a line of its own.
   writeTerminal(
     environmentId,
     terminalId,
-    `if ssh -O check ${LOGIN_NODE} 2>/dev/null; then ssh -n -o BatchMode=yes -o ControlMaster=no -o ProxyCommand=false ${LOGIN_NODE} 'bash -lc "${script}"'; else echo @@SIGNED_OUT; fi; echo @@DONE; exit\n`,
+    `echo; if ssh -O check ${LOGIN_NODE} 2>/dev/null; then ssh -n -o BatchMode=yes -o ControlMaster=no -o ProxyCommand=false ${LOGIN_NODE} 'bash -lc "${script}"'; else echo @@SIGNED_OUT; fi; echo @@DONE; exit\n`,
   );
   const output = await promise;
   clearTimeout(timeout);
@@ -647,11 +648,12 @@ function parseStatus(output: string): Status | null {
     jobs: jobs
       .split("\n")
       .flatMap((line) => {
-        const [id = "", state, partition = "", node = "", start, end, tres = ""] = line
+        const [id = "", state = "", partition = "", node = "", start, end, tres = ""] = line
           .trim()
           .split("|");
         const gpus = Number(/gres\/gpu=(\d+)/.exec(tres)?.[1] ?? 0);
-        if (gpus === 0 || (state !== "RUNNING" && state !== "PENDING")) return [];
+        // CONFIGURING is a job whose node is still being set up, so it counts as waiting.
+        if (gpus === 0 || !["RUNNING", "CONFIGURING", "PENDING"].includes(state)) return [];
         const running = state === "RUNNING";
         const kind = partition === "dgx-b200" ? "B200" : partition;
         // Slurm prints N/A for a waiting job it has no estimate for.
