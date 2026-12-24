@@ -41,7 +41,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   deriveThreadListShelves,
-  partitionThreadList,
   PROJECT_FOLDER_PREVIEW_COUNT,
   resolveOlderSettledScopes,
   searchThreadList,
@@ -237,7 +236,7 @@ import {
 import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { createSidebarListMotion } from "./Sidebar.motion";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
-import { splitGroupPlaces, splitWorkingGroups } from "../fork/splitWorkingGroups";
+import { partitionWithWorkingGroups, splitGroupPlaces } from "../fork/WorkingGroups";
 import {
   pickSnoozePreset,
   resolveSnoozePresets,
@@ -682,18 +681,12 @@ function useSidebarThreads(input: {
       ...threads.map((thread) => [threadShellKey(thread), thread.activeOrderKey ?? null] as const),
       ...[
         ...activeSortKeys(
-          activeThreads,
+          [...activeThreads, ...workingThreads],
           workingShelfEnabled ? inboxActiveOrder(partition.inboxReturnAt) : undefined,
           partition.visibleThreads,
         ),
       ].map(([thread, key]) => [threadShellKey(thread), key] as const),
     ]),
-    splitGroupPlacesById: splitGroupPlaces(
-      activeThreads,
-      workingThreads,
-      partition.visibleThreads,
-      partition.inboxReturnAt,
-    ),
   };
 }
 
@@ -710,7 +703,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const preciseNow = new Date().toISOString();
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
   // Availability gates dragging only; sorting stays consistent across clients.
-  const stockPartition = partitionThreadList({
+  const partition = partitionWithWorkingGroups({
     threads,
     now: preciseNow,
     scopedProjectKeys,
@@ -766,9 +759,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
             };
           },
   });
-  const partition = workingShelfEnabled
-    ? splitWorkingGroups(stockPartition, inboxObservation.isWorking)
-    : stockPartition;
   const draggableThreadKeys = resolveSidebarReorderableThreadKeys({
     threads: partition.visibleThreads,
     serverConfigs,
@@ -1390,7 +1380,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     activeKeys,
     pinnedKeysById,
     activeKeysById,
-    splitGroupPlacesById,
   } = useSidebarThreads({
     projectScopeKey,
     scopedProjectKeys,
@@ -2451,6 +2440,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const planDrop = (activeKey: string, overId: string) => {
     const target = resolveSidebarDropTarget(sidebarListItems, activeKey, overId);
     if (target === null) return null;
+    const dropKeysById = target.above?.length
+      ? activeKeysById
+      : splitGroupPlaces(activeKey, activeKeysById, activeThreads, workingThreads);
     const outline = groupOutlines.get(activeKey);
     if (outline) {
       const pinned = target.section === "pinned";
@@ -2462,7 +2454,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const assignments = planSidebarGroupMove({
         members: members.map(threadShellKey),
         target,
-        keysById: pinned ? pinnedKeysById : new Map([...activeKeysById, ...splitGroupPlacesById]),
+        keysById: pinned ? pinnedKeysById : dropKeysById,
         reorderableKeys,
       });
       const thread = members[0];
@@ -2500,7 +2492,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       pinnedKeysById,
       reorderableKeys,
       activeOrder: activeKeys,
-      activeKeysById,
+      activeKeysById: dropKeysById,
     });
     // A pin with no key goes to the top of Pinned, and the thread's group would go with it.
     if (

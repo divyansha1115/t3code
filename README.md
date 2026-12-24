@@ -21,7 +21,7 @@ An unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code) 0.1.16. Eve
   - A rename made in the few seconds while a title is being generated is not remembered, and the next regeneration replaces it.
   - Threads started by a scheduled task you made get renamed too. Ones an agent scheduled keep their titles.
   - The style follows Settings → Thread title instructions.
-- **Running threads leave their group for Working** ([splitWorkingGroups.ts](./apps/web/src/fork/splitWorkingGroups.ts))
+- **Running threads leave their group for Working** ([WorkingGroups.ts](./apps/web/src/fork/WorkingGroups.ts))
   - A grouped thread that starts running moves to the **Working** section, under a heading with its group's name. The rest of the group stays in **Active**.
   - When it finishes, fails or needs you, it goes back to its place in the group.
   - Each heading collapses separately, and settling or snoozing from its menu affects only the threads under it.
