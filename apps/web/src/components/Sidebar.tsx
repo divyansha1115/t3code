@@ -237,7 +237,7 @@ import {
 import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { createSidebarListMotion } from "./Sidebar.motion";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
-import { resolveWholeGroupDrop, splitWorkingGroups } from "../fork/WorkingGroups";
+import { splitWorkingGroups, wholeGroupItems } from "../fork/WorkingGroups";
 import {
   pickSnoozePreset,
   resolveSnoozePresets,
@@ -672,12 +672,7 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
-    // Moving a group writes the order keys of its running threads, listed or not.
-    threadByKey: new Map(
-      [...orderedThreads, ...workingThreads.filter((thread) => thread.group)].map(
-        (thread) => [threadShellKey(thread), thread] as const,
-      ),
-    ),
+    threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
     snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
     sectionByThreadKey,
@@ -2439,9 +2434,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     connectedEnvironmentIds.map((environmentId) => ({ environmentId })),
     AuthOrchestrationOperateScope,
   );
+  const dropItems = wholeGroupItems(sidebarListItems, wholeActiveThreads);
+  // Moving a group writes the order keys of its running threads, listed or not.
+  const dropThreadByKey = new Map([
+    ...threadByKey,
+    ...wholeActiveThreads.map((thread) => [threadShellKey(thread), thread] as const),
+  ]);
   const reorderableKeys = new Set(
     [...draggableThreadKeys].filter((key) => {
-      const thread = threadByKey.get(key);
+      const thread = dropThreadByKey.get(key);
       return thread && operableEnvironments.has(thread.environmentId);
     }),
   );
@@ -2449,8 +2450,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const dragActivationY = dragState?.activationY;
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
   const planDrop = (activeKey: string, overId: string) => {
-    const target = resolveWholeGroupDrop(sidebarListItems, wholeActiveThreads, activeKey, overId);
-    if (target === null) return null;
+    const target = resolveSidebarDropTarget(dropItems, activeKey, overId);
+    // A running thread is in both lists of `dropItems`, and Working takes no drops.
+    if (target === null || sectionByThreadKey.get(overId) === "working") return null;
     const outline = groupOutlines.get(activeKey);
     if (outline) {
       const pinned = target.section === "pinned";
@@ -2567,7 +2569,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (
       !checkThreadOperations(
         [activeKey, ...assignments.map(({ id }) => id)].flatMap((key) => {
-          const thread = threadByKey.get(key);
+          const thread = dropThreadByKey.get(key);
           return thread ? [thread] : [];
         }),
       )
@@ -2593,7 +2595,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       // Stored keys, not sort keys: an unpinned row gaining its implied key is not a foreign write.
       keysAtDrop:
         target.section === "active"
-          ? new Map([...threadByKey].map(([key, thread]) => [key, thread.activeOrderKey ?? null]))
+          ? new Map(
+              [...dropThreadByKey].map(([key, thread]) => [key, thread.activeOrderKey ?? null]),
+            )
           : pinnedKeysById,
       assignedKeys: new Map(assignments.map(({ id, orderKey }) => [id, orderKey])),
       ...(group ? { group } : {}),
@@ -2668,7 +2672,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const keyWrites =
         plan.kind === "pin" ? plan.extraAssignments : plan.kind === "none" ? [] : plan.assignments;
       for (const assignment of keyWrites) {
-        const thread = threadByKey.get(assignment.id);
+        const thread = dropThreadByKey.get(assignment.id);
         if (thread === undefined) continue;
         const ref = scopeThreadRef(thread.environmentId, thread.id);
         if (
@@ -3903,7 +3907,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onPin={pinThreadGroup}
                             contextDrag={isContextDrag}
                             draggable={
-                              (item.section === "pinned" || item.section === "active") &&
+                              (item.section === "pinned" ||
+                                item.section === "active" ||
+                                item.section === "working") &&
                               optimisticDrop === null
                             }
                             timestampFormat={timestampFormat}

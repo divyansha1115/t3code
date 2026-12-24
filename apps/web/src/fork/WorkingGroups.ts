@@ -2,11 +2,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { adjacentGroupMembers } from "@t3tools/client-runtime/state/thread-groups";
 import { sortWorkingThreadsBySend } from "@t3tools/client-runtime/state/thread-inbox";
-import {
-  resolveSidebarDropTarget,
-  sidebarListItemId,
-  type SidebarListItem,
-} from "../components/Sidebar.logic";
+import { sidebarListItemId, type SidebarListItem } from "../components/Sidebar.logic";
 
 /** Lists a group's running threads in Working. The rest of the group stays in Active. */
 export function splitWorkingGroups(partition: {
@@ -27,22 +23,18 @@ export function splitWorkingGroups(partition: {
 }
 
 /**
- * Where a drop lands when groups are whole. A running thread keeps its place in Active, so it
- * counts there as a hidden row, as the rows of a collapsed group do.
+ * The rows a drop is planned with. Groups are whole here: a running thread keeps its place in
+ * Active, so it counts there as a hidden row, as the rows of a collapsed group do.
  */
-export function resolveWholeGroupDrop(
+export function wholeGroupItems(
   items: readonly SidebarListItem[],
   wholeActiveThreads: readonly EnvironmentThreadShell[],
-  activeKey: string,
-  overId: string,
-) {
-  const listed = new Map<string, SidebarListItem>();
-  for (const item of items) {
-    if (item.kind === "marker") continue;
-    // A running thread is in both lists here, and Working takes no drops.
-    if (item.section === "working" && item.key === overId) return null;
-    if (item.section === "active") listed.set(item.key, item);
-  }
+): readonly SidebarListItem[] {
+  const listed = new Map(
+    items.flatMap((item) =>
+      item.kind !== "marker" && item.section === "active" ? [[item.key, item] as const] : [],
+    ),
+  );
   const activeRows = wholeActiveThreads.flatMap((thread, index) => {
     const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
     const group = thread.group?.id;
@@ -52,12 +44,13 @@ export function resolveWholeGroupDrop(
     rows.push({ kind: "thread", key, section: "active", ...(group && { group, hidden: true }) });
     return rows.map((row) => listed.get(sidebarListItemId(row)) ?? row);
   });
-  return resolveSidebarDropTarget(
-    items.flatMap((item) => {
-      if (item.kind !== "marker") return item.section === "active" ? [] : [item];
-      return item.marker === "active-placeholder" ? [item, ...activeRows] : [item];
-    }),
-    activeKey,
-    overId,
-  );
+  // The placeholder takes drops at the top of the listed rows, below the groups that only run.
+  const firstListed = activeRows.findIndex((row) => listed.has(sidebarListItemId(row)));
+  const top = firstListed === -1 ? activeRows.length : firstListed;
+  return items.flatMap((item) => {
+    if (item.kind !== "marker") return item.section === "active" ? [] : [item];
+    return item.marker === "active-placeholder"
+      ? [...activeRows.slice(0, top), item, ...activeRows.slice(top)]
+      : [item];
+  });
 }
