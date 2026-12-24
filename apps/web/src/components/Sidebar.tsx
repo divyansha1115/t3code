@@ -237,7 +237,7 @@ import {
 import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { createSidebarListMotion } from "./Sidebar.motion";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
-import { splitWorkingGroups } from "../fork/splitWorkingGroups";
+import { splitGroupPlaces, splitWorkingGroups } from "../fork/splitWorkingGroups";
 import {
   pickSnoozePreset,
   resolveSnoozePresets,
@@ -688,6 +688,12 @@ function useSidebarThreads(input: {
         ),
       ].map(([thread, key]) => [threadShellKey(thread), key] as const),
     ]),
+    splitGroupPlacesById: splitGroupPlaces(
+      activeThreads,
+      workingThreads,
+      partition.visibleThreads,
+      partition.inboxReturnAt,
+    ),
   };
 }
 
@@ -1384,6 +1390,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     activeKeys,
     pinnedKeysById,
     activeKeysById,
+    splitGroupPlacesById,
   } = useSidebarThreads({
     projectScopeKey,
     scopedProjectKeys,
@@ -2455,7 +2462,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const assignments = planSidebarGroupMove({
         members: members.map(threadShellKey),
         target,
-        keysById: pinned ? pinnedKeysById : activeKeysById,
+        keysById: pinned ? pinnedKeysById : new Map([...activeKeysById, ...splitGroupPlacesById]),
         reorderableKeys,
       });
       const thread = members[0];
@@ -3895,6 +3902,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             contextDrag={isContextDrag}
                             draggable={
                               (item.section === "pinned" || item.section === "active") &&
+                              // A move would leave the running threads' order keys behind.
+                              !workingThreads.some((t) => t.group?.id === item.group) &&
                               optimisticDrop === null
                             }
                             timestampFormat={timestampFormat}
