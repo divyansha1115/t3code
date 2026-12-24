@@ -179,6 +179,12 @@ function ParccStatus({
   const check = () => void checkParcc(environmentId, config.cwd);
   const send = (command: string) => sendToParcc(environmentId, config.cwd, command);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the login prompt on the lab machine
+  useEffect(() => {
+    if (signInId === null) return;
+    return () => closeTerminal(environmentId, signInId);
+  }, [environmentId, signInId]);
+
   if (!connected) {
     return (
       <Line dot="bg-muted-foreground/40" label={gt`${{ machine: MACHINE }} is offline`} detail="" />
@@ -204,7 +210,6 @@ function ParccStatus({
           config={config}
           terminalId={signInId}
           onClose={() => {
-            if (signInId !== null) closeTerminal(environmentId, signInId);
             setSignInId(null);
             check();
           }}
@@ -502,6 +507,14 @@ async function sendToParcc(environmentId: EnvironmentId, cwd: string, command: s
   }
   const output = (await checkParcc(environmentId, cwd, command)) ?? "";
   if (/^@@ACCEPTED/m.test(output)) return;
+  if (/^@@SIGNED_OUT/m.test(output)) {
+    toastManager.add({
+      type: "error",
+      title: m(msg`Signed out of PARCC`),
+      description: m(msg`Nothing was sent. Sign in and try again.`),
+    });
+    return;
+  }
   const errors = [...output.matchAll(/(?:sbatch|scancel): error: (.*)/g)].map(([, text]) => text);
   toastManager.add(
     errors.length > 0
@@ -586,11 +599,11 @@ async function runCheck(
   );
   const timeout = setTimeout(() => resolve(null), CHECK_TIMEOUT_MS);
   // Only reuses the connection that is already open. A failed login every few minutes could lock
-  // the account.
+  // the account, and without ProxyCommand=false ssh tries one when that connection is full.
   writeTerminal(
     environmentId,
     terminalId,
-    `if ssh -O check ${LOGIN_NODE} 2>/dev/null; then ssh -n -o BatchMode=yes -o ControlMaster=no ${LOGIN_NODE} 'bash -lc "${script}"'; else echo @@SIGNED_OUT; fi; echo @@DONE; exit\n`,
+    `if ssh -O check ${LOGIN_NODE} 2>/dev/null; then ssh -n -o BatchMode=yes -o ControlMaster=no -o ProxyCommand=false ${LOGIN_NODE} 'bash -lc "${script}"'; else echo @@SIGNED_OUT; fi; echo @@DONE; exit\n`,
   );
   const output = await promise;
   clearTimeout(timeout);
