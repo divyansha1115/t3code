@@ -237,6 +237,7 @@ import {
 import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { createSidebarListMotion } from "./Sidebar.motion";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
+import { splitWorkingGroups } from "../fork/splitWorkingGroups";
 import {
   pickSnoozePreset,
   resolveSnoozePresets,
@@ -703,7 +704,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const preciseNow = new Date().toISOString();
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
   // Availability gates dragging only; sorting stays consistent across clients.
-  const partition = partitionThreadList({
+  const stockPartition = partitionThreadList({
     threads,
     now: preciseNow,
     scopedProjectKeys,
@@ -759,6 +760,9 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
             };
           },
   });
+  const partition = workingShelfEnabled
+    ? splitWorkingGroups(stockPartition, inboxObservation.isWorking)
+    : stockPartition;
   const draggableThreadKeys = resolveSidebarReorderableThreadKeys({
     threads: partition.visibleThreads,
     serverConfigs,
