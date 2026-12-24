@@ -14,6 +14,14 @@ An unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code) 0.1.16. Eve
   - Each `Tab` moves down and `Shift+Tab` moves up. Let go of `⌃` to open the highlighted thread.
   - `Esc` closes the list without switching, and clicking a row opens it.
   - Settled threads are left out.
+- **`⌥⌘G` PARCC GPUs** ([ParccGpus.tsx](./apps/web/src/fork/ParccGpus.tsx))
+  - Shows your GPUs on PARCC: running with the time left, or waiting with Slurm's estimated start. Below them are the lab's use of its limit and what is free in each partition. The same key or `Esc` closes it.
+  - **Use in thread** on a running job adds its number and node to the message box and tells the agent to use the `parcc` skill on `nerdslab-ws01`. Nothing is sent.
+  - **Request** runs `sbatch --gpus=… --time=… ~/gpu-request.sh` on PARCC for 1, 2 or 4 GPUs and 12 hours, 1 day or 2 days. The new job then shows up in the list.
+  - **Cancel** on a waiting job asks first, then takes it out of the queue. It cannot stop a job that has started.
+  - It checks every 5 minutes, also while closed, and a toast says when a waiting job has started.
+  - Everything goes through the PARCC connection that `nerdslab-ws01` keeps open. When that is down, it says **Signed out**, and **Sign in** opens a terminal there.
+  - The key does nothing unless `nerdslab-ws01` is one of your environments.
 - **Auto-renamed threads** ([AutoRetitle.ts](./apps/web/src/fork/AutoRetitle.ts))
   - Every 10 minutes while the app is open, each thread with something new since its title was last made gets its title regenerated from the conversation so far, as **Regenerate title** in the thread menu does. A title that still fits is kept.
   - Something new is a finished turn, new output from a running turn, or a title that was never regenerated. A failed attempt waits for the next of these.

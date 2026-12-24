@@ -39,6 +39,7 @@ import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut
 import { ProjectFinder } from "../fork/ProjectFinder";
 import { ThreadSwitcher } from "../fork/ThreadSwitcher";
 import { AutoRetitle } from "../fork/AutoRetitle";
+import { ParccGpus } from "../fork/ParccGpus";
 import { isShellLessPage } from "../components/sidebar/mainAppLocation";
 import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
 import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
@@ -212,6 +213,7 @@ function RootRouteBranch() {
       <ProjectFinder />
       <ThreadSwitcher />
       <AutoRetitle />
+      <ParccGpus />
       {/* Each of these draws in the window the user works in when it opens: see DialogWindow. */}
       <ConfirmDialogHost />
       <WorktreeLayoutApprovalDialogHost />
