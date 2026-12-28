@@ -147,7 +147,7 @@ export function ParccSummary() {
     { label: gt`in use`, count: gpus.inUse, color: "text-destructive" },
     { label: gt`waiting`, count: gpus.waiting, color: "text-warning" },
   ].filter(({ count }) => count > 0);
-  if (status === null ? problem === null : counts.length === 0) return null;
+  if (problem === null && counts.length === 0) return null;
 
   return (
     <SharedTooltipTrigger
