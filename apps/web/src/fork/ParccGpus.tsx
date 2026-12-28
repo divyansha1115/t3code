@@ -12,11 +12,9 @@ import { msg, part, plural, T, useGT, Var } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 
-import { useComposerDraftStore } from "../composerDraftStore";
 import { Button, InlineButton } from "../components/ui/button";
 import {
   Dialog,
-  DialogClose,
   DialogHeader,
   DialogPanel,
   DialogPopup,
@@ -27,7 +25,6 @@ import { SidebarMenuButton, useSidebarMobile } from "../components/ui/sidebar";
 import { toastManager } from "../components/ui/toast";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { useNowMinute } from "../hooks/useNowMinute";
-import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { m } from "../i18n/messages";
 import { cn, randomUUID } from "../lib/utils";
 import { ensureLocalApi } from "../localApi";
@@ -98,6 +95,7 @@ interface ParccState {
   readonly checkingUse: boolean;
   /** Free GPUs in each running job, by job id. A job that could not be looked into is left out. */
   readonly free: ReadonlyMap<string, number>;
+  readonly freeAt: number;
 }
 
 const useParcc = create<ParccState>()(() => ({
@@ -108,6 +106,7 @@ const useParcc = create<ParccState>()(() => ({
   problem: null,
   checkingUse: false,
   free: new Map(),
+  freeAt: 0,
 }));
 
 function useLab() {
@@ -329,11 +328,8 @@ function ParccStatus({
             <T>None running or waiting</T>
           </span>
         ) : null}
-        {running.map((job) => (
-          <RunningJob key={job.id} job={job} now={now} />
-        ))}
-        {waiting.map((job) => (
-          <WaitingJob key={job.id} job={job} now={now} checking={checking} send={send} />
+        {[...running, ...waiting].map((job) => (
+          <JobRow key={job.id} job={job} now={now} checking={checking} send={send} />
         ))}
       </Section>
       <RequestForm checking={checking} send={send} />
@@ -397,36 +393,7 @@ function Line({
   );
 }
 
-function RunningJob({ job, now }: { readonly job: Job; readonly now: number }) {
-  const gt = useGT();
-  const target = useThreadRouteTarget();
-  const addToThread = () => {
-    if (target === null) return;
-    const draftTarget = target.kind === "server" ? target.threadRef : target.draftId;
-    const store = useComposerDraftStore.getState();
-    const draft = store.getComposerDraft(draftTarget)?.prompt ?? "";
-    const text = `Run this on my PARCC GPUs with the \`parcc\` skill on ${MACHINE}: job ${job.id}, ${job.gpus} × ${job.kind} on ${job.node}, until ${clockTime(job.at, now)}. Don't request more GPUs.`;
-    store.setPrompt(draftTarget, draft.trim() === "" ? text : `${draft}\n\n${text}`);
-  };
-  return (
-    <>
-      <Line
-        dot="bg-success"
-        label={gt`${{ gpus: job.gpus }} × ${{ kind: job.kind }} on ${{ node: job.node }}`}
-        detail={timeLeft(job.at, now)}
-      />
-      <DialogClose
-        render={
-          <Button variant="outline" size="xs" disabled={target === null} onClick={addToThread} />
-        }
-      >
-        <T>Use in thread</T>
-      </DialogClose>
-    </>
-  );
-}
-
-function WaitingJob({
+function JobRow({
   job,
   now,
   checking,
@@ -438,6 +405,21 @@ function WaitingJob({
   readonly send: (command: string) => Promise<void>;
 }) {
   const gt = useGT();
+  const giveBack = async () => {
+    const { free, freeAt } = useParcc.getState();
+    const idle = free.get(job.id);
+    const confirmed = await ensureLocalApi().dialogs.confirm(
+      [
+        gt`Give back ${{ gpus: job.gpus }} × ${{ kind: job.kind }} on ${{ node: job.node }}?`,
+        idle === undefined
+          ? gt`It is not known how many are in use.`
+          : gt`${{ inUse: job.gpus - idle }} of ${{ gpus: job.gpus }} in use, checked ${{ ago: formatRelativeTimeLabel(new Date(freeAt).toISOString()) }}.`,
+        gt`Anything running there stops, and files in /tmp are deleted. Getting new GPUs can take days.`,
+      ].join("\n"),
+      { variant: "destructive" },
+    );
+    if (confirmed) await send(`scancel ${job.id}`);
+  };
   const cancel = async () => {
     const confirmed = await ensureLocalApi().dialogs.confirm(
       [
@@ -451,16 +433,29 @@ function WaitingJob({
   };
   return (
     <div className="flex items-center gap-2">
-      <span className="size-2 shrink-0 rounded-full bg-warning" />
+      <span
+        className={cn("size-2 shrink-0 rounded-full", job.running ? "bg-success" : "bg-warning")}
+      />
       <div className="min-w-0 flex-1">
-        <div>{gt`${{ gpus: job.gpus }} × ${{ kind: job.kind }}, waiting`}</div>
+        <div>
+          {job.running
+            ? gt`${{ gpus: job.gpus }} × ${{ kind: job.kind }} on ${{ node: job.node }}`
+            : gt`${{ gpus: job.gpus }} × ${{ kind: job.kind }}, waiting`}
+        </div>
         <div className="text-muted-foreground">
-          {job.at === null
-            ? gt`no start time yet`
-            : gt`starts about ${{ time: clockTime(job.at, now) }}`}
+          {job.running
+            ? timeLeft(job.at, now)
+            : job.at === null
+              ? gt`no start time yet`
+              : gt`starts about ${{ time: clockTime(job.at, now) }}`}
         </div>
       </div>
-      <Button variant="outline" size="xs" disabled={checking} onClick={() => void cancel()}>
+      <Button
+        variant="outline"
+        size="xs"
+        disabled={checking}
+        onClick={() => void (job.running ? giveBack() : cancel())}
+      >
         <T>Cancel</T>
       </Button>
     </div>
@@ -654,6 +649,7 @@ async function checkParcc(environmentId: EnvironmentId, cwd: string, command?: s
 /** Counts the free GPUs in my running jobs. Apart from the list, which would have to wait for it. */
 async function checkUse(environmentId: EnvironmentId, cwd: string) {
   if (useParcc.getState().checkingUse) return;
+  const freeAt = Date.now();
   useParcc.setState({ checkingUse: true });
   const output = (await runCheck(environmentId, cwd, USE_SCRIPT, USE_TIMEOUT_MS)) ?? "";
   const gpus = [...output.matchAll(/^(\d+) (free|busy)\r?$/gm)];
@@ -663,7 +659,7 @@ async function checkUse(environmentId: EnvironmentId, cwd: string) {
     if (mine.length !== held) continue;
     free.set(id, mine.filter(([, , use]) => use === "free").length);
   }
-  useParcc.setState({ checkingUse: false, free });
+  useParcc.setState({ checkingUse: false, free, freeAt });
 }
 
 /** Runs a script on PARCC from its own terminal on the lab machine and returns what it printed. */
