@@ -16,6 +16,8 @@ An unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code) 0.1.16. Eve
   - Settled threads are left out.
 - **`⌥⌘G` PARCC GPUs** ([ParccGpus.tsx](./apps/web/src/fork/ParccGpus.tsx))
   - Shows your GPUs on PARCC: running with the time left, or waiting with Slurm's estimated start. Below them are the lab's use of its limit and what is free in each partition. The same key or `Esc` closes it.
+  - **PARCC** at the bottom of the sidebar counts your GPUs: free in green, in use in red, waiting in orange. Clicking it opens the panel, and it is hidden while you have none. When it cannot check, it says why instead.
+  - Free means what the `parcc` skill calls idle: less than 1 GB of memory in use, and no run of the skill on it. While it cannot look inside a job, its GPUs count as **running**.
   - **Use in thread** on a running job adds its number and node to the message box and tells the agent to use the `parcc` skill on `nerdslab-ws01`. Nothing is sent.
   - **Request** runs `sbatch --gpus=… --time=… ~/gpu-request.sh` on PARCC for 1, 2 or 4 GPUs and 12 hours, 1 day or 2 days. The new job then shows up in the list.
   - **Cancel** on a waiting job asks first, then takes it out of the queue. It cannot stop a job that has started.
