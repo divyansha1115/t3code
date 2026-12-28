@@ -125,7 +125,7 @@ export function ParccGpus() {
   return lab ? <ParccDialog {...lab} /> : null;
 }
 
-/** Counts my GPUs in the sidebar, or says why it cannot. Hidden while I have none. */
+/** Counts my GPUs in the sidebar, or says why it cannot. Hidden with nothing to count. */
 export function ParccSummary() {
   const gt = useGT();
   const lab = useLab();
@@ -133,12 +133,11 @@ export function ParccSummary() {
   const { isMobile, setOpenMobile } = useSidebarMobile();
   if (lab === null) return null;
 
-  const gpus = { free: 0, inUse: 0, running: 0, waiting: 0 };
+  const gpus = { free: 0, inUse: 0, waiting: 0 };
   for (const job of status?.jobs ?? []) {
     const idle = free.get(job.id);
     if (!job.running) gpus.waiting += job.gpus;
-    else if (idle === undefined) gpus.running += job.gpus;
-    else {
+    else if (idle !== undefined) {
       gpus.free += idle;
       gpus.inUse += job.gpus - idle;
     }
@@ -146,7 +145,6 @@ export function ParccSummary() {
   const counts = [
     { label: gt`free`, count: gpus.free, color: "text-success" },
     { label: gt`in use`, count: gpus.inUse, color: "text-destructive" },
-    { label: gt`running`, count: gpus.running, color: "" },
     { label: gt`waiting`, count: gpus.waiting, color: "text-warning" },
   ].filter(({ count }) => count > 0);
   if (status === null ? problem === null : counts.length === 0) return null;
