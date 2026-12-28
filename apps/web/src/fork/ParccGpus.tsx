@@ -12,20 +12,19 @@ import { msg, part, plural, T, useGT, Var } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 
-import { useComposerDraftStore } from "../composerDraftStore";
 import { Button, InlineButton } from "../components/ui/button";
 import {
   Dialog,
-  DialogClose,
   DialogHeader,
   DialogPanel,
   DialogPopup,
   DialogTitle,
 } from "../components/ui/dialog";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import { SidebarMenuButton, useSidebarMobile } from "../components/ui/sidebar";
 import { toastManager } from "../components/ui/toast";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { useNowMinute } from "../hooks/useNowMinute";
-import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { m } from "../i18n/messages";
 import { cn, randomUUID } from "../lib/utils";
 import { ensureLocalApi } from "../localApi";
@@ -60,6 +59,13 @@ const STATUS_SCRIPT = [
   "/vast/parcc/sw/bin/parcc_sfree.py",
 ].join("; ");
 
+// Slurm knows which GPUs are mine but not whether anything runs on them, so this looks inside each
+// running B200 job and prints "job free" or "job busy" per GPU. Free is what the parcc skill calls
+// idle: little memory in use, and no run holding the GPU's lock while it is still setting up.
+const USE_SCRIPT = String.raw`echo; for job in \$(squeue --me -h -t R -p dgx-b200 -o %A); do timeout 100 srun --jobid=\$job --overlap -N1 -n1 -c1 --mem=0 bash -c \"mkdir -p /tmp/\\\$SLURM_JOB_ID; nvidia-smi --query-gpu=index,memory.used --format=csv,noheader,nounits | tr -d , | while read -r i mem; do if [ \\\$mem -lt 1024 ] && flock -n /tmp/\\\$SLURM_JOB_ID/gpu\\\$i.lock true; then echo \$job free; else echo \$job busy; fi; done\" & done; wait`;
+// A step inside a job can take over a minute to start.
+const USE_TIMEOUT_MS = 2 * 60_000;
+
 interface Job {
   readonly id: string;
   readonly running: boolean;
@@ -81,38 +87,113 @@ interface Status {
 }
 
 interface ParccState {
+  readonly open: boolean;
   readonly checking: boolean;
   readonly checkedAt: number;
   readonly status: Status | null;
   readonly problem: "signed-out" | "failed" | null;
+  readonly checkingUse: boolean;
+  /** Free GPUs in each running job, by job id. A job that could not be looked into is left out. */
+  readonly free: ReadonlyMap<string, number>;
+  readonly freeAt: number;
 }
 
 const useParcc = create<ParccState>()(() => ({
+  open: false,
   checking: false,
   checkedAt: 0,
   status: null,
   problem: null,
+  checkingUse: false,
+  free: new Map(),
+  freeAt: 0,
 }));
+
+function useLab() {
+  const configs = useServerConfigs();
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const lab = [...configs].find(([, config]) => config.environment.label === MACHINE);
+  if (!lab) return null;
+  const [environmentId, config] = lab;
+  const connected = presentations.get(environmentId)?.connection.phase === "connected";
+  return { environmentId, config, connected };
+}
 
 /** Cmd+Option+G: my PARCC GPUs. Does nothing unless the lab machine is one of the environments. */
 export function ParccGpus() {
-  const configs = useServerConfigs();
-  const lab = [...configs].find(([, config]) => config.environment.label === MACHINE);
-  return lab ? <ParccDialog environmentId={lab[0]} config={lab[1]} /> : null;
+  const lab = useLab();
+  return lab ? <ParccDialog {...lab} /> : null;
+}
+
+/** Counts my GPUs in the sidebar, or says why it cannot. Hidden with nothing to count. */
+export function ParccSummary() {
+  const gt = useGT();
+  const lab = useLab();
+  const { status, problem, free } = useParcc();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  if (lab === null) return null;
+
+  const gpus = { free: 0, inUse: 0, waiting: 0 };
+  for (const job of status?.jobs ?? []) {
+    const idle = free.get(job.id);
+    if (!job.running) gpus.waiting += job.gpus;
+    else if (idle !== undefined) {
+      gpus.free += idle;
+      gpus.inUse += job.gpus - idle;
+    }
+  }
+  const counts = [
+    { label: gt`free`, count: gpus.free, color: "text-success" },
+    { label: gt`in use`, count: gpus.inUse, color: "text-destructive" },
+    { label: gt`waiting`, count: gpus.waiting, color: "text-warning" },
+  ].filter(({ count }) => count > 0);
+  if (problem === null && counts.length === 0) return null;
+
+  return (
+    <SharedTooltipTrigger
+      render={
+        <SidebarMenuButton
+          size="sm"
+          className="h-auto"
+          onClick={() => {
+            if (isMobile) setOpenMobile(false);
+            useParcc.setState({ open: true });
+          }}
+        >
+          <span className="flex flex-col gap-1">
+            <span>PARCC</span>
+            <span className="flex flex-wrap gap-x-3.5 font-normal tabular-nums">
+              {!lab.connected
+                ? gt`${{ machine: MACHINE }} is offline`
+                : problem === "signed-out"
+                  ? gt`Signed out`
+                  : problem === "failed"
+                    ? gt`Could not check`
+                    : counts.map(({ label, count, color }) => (
+                        <span key={label}>
+                          <span className={cn("font-medium", color)}>{count}</span> {label}
+                        </span>
+                      ))}
+            </span>
+          </span>
+        </SidebarMenuButton>
+      }
+      label={gt`PARCC GPUs (⌥⌘G)`}
+    />
+  );
 }
 
 function ParccDialog({
   environmentId,
   config,
+  connected,
 }: {
   readonly environmentId: EnvironmentId;
   readonly config: EnvironmentServerConfig;
+  readonly connected: boolean;
 }) {
-  const { checkedAt } = useParcc();
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const connected = presentations.get(environmentId)?.connection.phase === "connected";
+  const { checkedAt, open } = useParcc();
   const now = Date.parse(`${useNowMinute()}:00Z`);
-  const [open, setOpen] = useState(false);
   const popupRef = useRef<HTMLDivElement>(null);
 
   // Also while closed, so the toast can say when waiting GPUs are ready.
@@ -133,7 +214,7 @@ function ParccDialog({
             if (!event.metaKey || !event.altKey || event.code !== "KeyG") return false;
             event.preventDefault();
             event.stopPropagation();
-            setOpen((current) => !current);
+            useParcc.setState((current) => ({ open: !current.open }));
           },
         },
       ),
@@ -141,7 +222,7 @@ function ParccDialog({
   );
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(next) => useParcc.setState({ open: next })}>
       {/* Otherwise a job's Cancel button starts focused, one Enter from being pressed. */}
       <DialogPopup ref={popupRef} initialFocus={popupRef} className="max-w-sm">
         <DialogHeader>
@@ -245,11 +326,8 @@ function ParccStatus({
             <T>None running or waiting</T>
           </span>
         ) : null}
-        {running.map((job) => (
-          <RunningJob key={job.id} job={job} now={now} />
-        ))}
-        {waiting.map((job) => (
-          <WaitingJob key={job.id} job={job} now={now} checking={checking} send={send} />
+        {[...running, ...waiting].map((job) => (
+          <JobRow key={job.id} job={job} now={now} checking={checking} send={send} />
         ))}
       </Section>
       <RequestForm checking={checking} send={send} />
@@ -313,36 +391,7 @@ function Line({
   );
 }
 
-function RunningJob({ job, now }: { readonly job: Job; readonly now: number }) {
-  const gt = useGT();
-  const target = useThreadRouteTarget();
-  const addToThread = () => {
-    if (target === null) return;
-    const draftTarget = target.kind === "server" ? target.threadRef : target.draftId;
-    const store = useComposerDraftStore.getState();
-    const draft = store.getComposerDraft(draftTarget)?.prompt ?? "";
-    const text = `Run this on my PARCC GPUs with the \`parcc\` skill on ${MACHINE}: job ${job.id}, ${job.gpus} × ${job.kind} on ${job.node}, until ${clockTime(job.at, now)}. Don't request more GPUs.`;
-    store.setPrompt(draftTarget, draft.trim() === "" ? text : `${draft}\n\n${text}`);
-  };
-  return (
-    <>
-      <Line
-        dot="bg-success"
-        label={gt`${{ gpus: job.gpus }} × ${{ kind: job.kind }} on ${{ node: job.node }}`}
-        detail={timeLeft(job.at, now)}
-      />
-      <DialogClose
-        render={
-          <Button variant="outline" size="xs" disabled={target === null} onClick={addToThread} />
-        }
-      >
-        <T>Use in thread</T>
-      </DialogClose>
-    </>
-  );
-}
-
-function WaitingJob({
+function JobRow({
   job,
   now,
   checking,
@@ -354,6 +403,21 @@ function WaitingJob({
   readonly send: (command: string) => Promise<void>;
 }) {
   const gt = useGT();
+  const giveBack = async () => {
+    const { free, freeAt } = useParcc.getState();
+    const idle = free.get(job.id);
+    const confirmed = await ensureLocalApi().dialogs.confirm(
+      [
+        gt`Give back ${{ gpus: job.gpus }} × ${{ kind: job.kind }} on ${{ node: job.node }}?`,
+        idle === undefined
+          ? gt`It is not known how many are in use.`
+          : gt`${{ inUse: job.gpus - idle }} of ${{ gpus: job.gpus }} in use, checked ${{ ago: formatRelativeTimeLabel(new Date(freeAt).toISOString()) }}.`,
+        gt`Anything running there stops, and files in /tmp are deleted. Getting new GPUs can take days.`,
+      ].join("\n"),
+      { variant: "destructive" },
+    );
+    if (confirmed) await send(`scancel ${job.id}`);
+  };
   const cancel = async () => {
     const confirmed = await ensureLocalApi().dialogs.confirm(
       [
@@ -367,16 +431,29 @@ function WaitingJob({
   };
   return (
     <div className="flex items-center gap-2">
-      <span className="size-2 shrink-0 rounded-full bg-warning" />
+      <span
+        className={cn("size-2 shrink-0 rounded-full", job.running ? "bg-success" : "bg-warning")}
+      />
       <div className="min-w-0 flex-1">
-        <div>{gt`${{ gpus: job.gpus }} × ${{ kind: job.kind }}, waiting`}</div>
+        <div>
+          {job.running
+            ? gt`${{ gpus: job.gpus }} × ${{ kind: job.kind }} on ${{ node: job.node }}`
+            : gt`${{ gpus: job.gpus }} × ${{ kind: job.kind }}, waiting`}
+        </div>
         <div className="text-muted-foreground">
-          {job.at === null
-            ? gt`no start time yet`
-            : gt`starts about ${{ time: clockTime(job.at, now) }}`}
+          {job.running
+            ? timeLeft(job.at, now)
+            : job.at === null
+              ? gt`no start time yet`
+              : gt`starts about ${{ time: clockTime(job.at, now) }}`}
         </div>
       </div>
-      <Button variant="outline" size="xs" disabled={checking} onClick={() => void cancel()}>
+      <Button
+        variant="outline"
+        size="xs"
+        disabled={checking}
+        onClick={() => void (job.running ? giveBack() : cancel())}
+      >
         <T>Cancel</T>
       </Button>
     </div>
@@ -533,7 +610,11 @@ async function sendToParcc(environmentId: EnvironmentId, cwd: string, command: s
 async function checkParcc(environmentId: EnvironmentId, cwd: string, command?: string) {
   if (useParcc.getState().checking) return null;
   useParcc.setState({ checking: true, checkedAt: Date.now() });
-  const output = await runCheck(environmentId, cwd, command);
+  const output = await runCheck(
+    environmentId,
+    cwd,
+    command ? `${command} 2>&1 && echo @@ACCEPTED; ${STATUS_SCRIPT}` : STATUS_SCRIPT,
+  );
   const previous = useParcc.getState().status;
   const status = output === null ? null : parseStatus(output);
   if (status === null) {
@@ -542,6 +623,7 @@ async function checkParcc(environmentId: EnvironmentId, cwd: string, command?: s
     return output;
   }
   useParcc.setState({ checking: false, status, problem: null });
+  if (status.jobs.some((job) => job.running)) void checkUse(environmentId, cwd);
   for (const job of status.jobs) {
     const wasWaiting = previous?.jobs.some(({ id, running }) => id === job.id && !running);
     if (!job.running || !wasWaiting) continue;
@@ -562,13 +644,29 @@ async function checkParcc(environmentId: EnvironmentId, cwd: string, command?: s
   return output;
 }
 
-/** Runs the check in its own terminal on the lab machine and returns what it printed. */
+/** Counts the free GPUs in my running jobs. Apart from the list, which would have to wait for it. */
+async function checkUse(environmentId: EnvironmentId, cwd: string) {
+  if (useParcc.getState().checkingUse) return;
+  const freeAt = Date.now();
+  useParcc.setState({ checkingUse: true });
+  const output = (await runCheck(environmentId, cwd, USE_SCRIPT, USE_TIMEOUT_MS)) ?? "";
+  const gpus = [...output.matchAll(/^(\d+) (free|busy)\r?$/gm)];
+  const free = new Map<string, number>();
+  for (const { id, gpus: held } of useParcc.getState().status?.jobs ?? []) {
+    const mine = gpus.filter(([, job]) => job === id);
+    if (mine.length !== held) continue;
+    free.set(id, mine.filter(([, , use]) => use === "free").length);
+  }
+  useParcc.setState({ checkingUse: false, free, freeAt });
+}
+
+/** Runs a script on PARCC from its own terminal on the lab machine and returns what it printed. */
 async function runCheck(
   environmentId: EnvironmentId,
   cwd: string,
-  command?: string,
+  script: string,
+  timeoutMs = CHECK_TIMEOUT_MS,
 ): Promise<string | null> {
-  const script = command ? `${command} 2>&1 && echo @@ACCEPTED; ${STATUS_SCRIPT}` : STATUS_SCRIPT;
   const terminalId = `check-${randomUUID()}`;
   const opened = await runAtomCommand(
     appAtomRegistry,
@@ -597,7 +695,7 @@ async function runCheck(
     },
     { immediate: true },
   );
-  const timeout = setTimeout(() => resolve(null), CHECK_TIMEOUT_MS);
+  const timeout = setTimeout(() => resolve(null), timeoutMs);
   // Only reuses the connection that is already open. A failed login every few minutes could lock
   // the account, and without ProxyCommand=false ssh tries one when that connection is full.
   // The first echo ends the shell's prompt line, so every marker starts a line of its own.
